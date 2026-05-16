@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"log"
 	"os"
 )
@@ -13,18 +15,52 @@ func main() {
 		log.Fatal(err)
 	}
 
-	defer file.Close()
-	
-	
-	for {
-		buffer := make([]byte, 8)
-		n, err := file.Read(buffer)
 
-		if err != nil {
-			break
-		}
+	lines := getLinesChannel(file)
 
-		fmt.Printf("read: %s\n",string(buffer[:n]))
+	for line := range lines {
+		fmt.Printf("read: %s\n", line)
 	}
 
+}
+
+func getLinesChannel(file io.ReadCloser) <-chan string {
+	
+	out := make(chan string, 1)
+
+	go func() {
+		defer close(out)
+		defer file.Close()
+
+		buffer := make([]byte, 8)
+		line := ""
+		for {
+			n, err := file.Read(buffer)
+			if n > 0 {
+				chunk := buffer[:n]
+				for len(chunk) > 0 {
+					if i := bytes.IndexByte(chunk, '\n'); i != -1 {
+						line += string(chunk[:i])
+						out <- line
+						line = ""
+						chunk = chunk[i+1:]
+						continue
+					}
+
+					line += string(chunk)
+					break
+				}
+			}
+
+			if err != nil {
+				break
+			}
+		}
+
+		if line != "" {
+			out <- line
+		}
+	}()
+
+	return out
 }
