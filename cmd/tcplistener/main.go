@@ -6,32 +6,40 @@ import (
 	"io"
 	"log"
 	"net"
+
+	"github.com/jony-jas/gohttp/internal/request"
 )
 
 func main() {
-	listner, err := net.Listen("tcp", ":42069")
-
+	listener, err := net.Listen("tcp", ":42069")
 	if err != nil {
 		log.Fatal(err)
 	}
+	defer listener.Close()
 
-	defer listner.Close()
+	fmt.Println("Server is listening on port 42069...")
 
 	for {
-		conn, err := listner.Accept()
+		conn, err := listener.Accept()
 		if err != nil {
 			fmt.Println("Error accepting connection:", err)
 			continue
 		}
 
-		// fmt.Println("Connection Accepted !!")
+		// Handle each connection in a goroutine to support concurrent clients
+		go func(c net.Conn) {
+			// ALWAYS close the connection when done
+			defer c.Close() 
 
-		lines := getLinesChannel(conn)
-		for line := range lines {
-			fmt.Printf("read: %s\n", line)
-		}
+			r, err := request.RequestFromReader(c)
+			if err != nil {
+				fmt.Println("Error parsing request:", err)
+				return 
+			}
+
+			fmt.Printf("Successfully parsed request: %+v\n", r.RequestLine)
+		}(conn)
 	}
-
 }
 
 func getLinesChannel(file io.ReadCloser) <-chan string {
