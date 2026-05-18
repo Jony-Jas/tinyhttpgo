@@ -37,7 +37,7 @@ func main() {
 				return 
 			}
 
-			fmt.Printf("Successfully parsed request: %+v\n", r.RequestLine)
+			fmt.Printf("Successfully parsed request: %+v\n", r)
 		}(conn)
 	}
 }

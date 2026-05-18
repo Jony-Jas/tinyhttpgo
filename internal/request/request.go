@@ -4,17 +4,21 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+
+	"github.com/jony-jas/gohttp/internal/headers"
 )
 
 type parserState string
 
 const (
-	StateInit parserState = "init"
-	StateDone parserState = "done"
+	requestStateInit           parserState = "init"
+	requestStateParsingHeaders parserState = "parsing_headers"
+	requestStateDone           parserState = "done"
 )
 
 type Request struct {
 	RequestLine RequestLine
+	Headers     headers.Headers
 	State       parserState
 }
 
@@ -54,7 +58,7 @@ func parseRequestLine(b []byte) (*RequestLine, int, error) {
 	rl := &RequestLine{
 		Method:        string(parts[0]),
 		RequestTarget: string(parts[1]),
-		HttpVersion:   string(httpParts[1]), 
+		HttpVersion:   string(httpParts[1]),
 	}
 
 	return rl, read, nil
@@ -62,40 +66,66 @@ func parseRequestLine(b []byte) (*RequestLine, int, error) {
 
 func newRequest() *Request {
 	return &Request{
-		State: StateInit,
+		Headers: headers.NewHeaders(),
+		State:   requestStateInit,
 	}
+}
+
+func (r *Request) parseSingle(data []byte) (int, error) {
+	switch r.State {
+	case requestStateInit:
+		rl, n, err := parseRequestLine(data)
+		if err != nil {
+			return 0, err
+		}
+		if n == 0 {
+			return 0, nil // Not enough data yet
+		}
+		r.RequestLine = *rl
+		r.State = requestStateParsingHeaders // Transition to parsing headers
+		return n, nil
+
+	case requestStateParsingHeaders:
+		n, done, err := r.Headers.Parse(data)
+		if err != nil {
+			return 0, err
+		}
+		if n == 0 {
+			return 0, nil // Not enough data yet
+		}
+		if done {
+			r.State = requestStateDone // Hit the final CRLF, headers are done
+		}
+		return n, nil
+
+	case requestStateDone:
+		return 0, nil
+	}
+
+	return 0, nil
 }
 
 func (r *Request) parse(data []byte) (int, error) {
-	read := 0
+	totalBytesParsed := 0
 
-outer:
-	for {
-		switch r.State {
-		case StateInit:
-			rl, n, err := parseRequestLine(data[read:])
-			if err != nil {
-				return 0, err
-			}
-
-			if n == 0 {
-				break outer
-			}
-			r.RequestLine = *rl
-			read += n
-
-			r.State = StateDone
-
-		case StateDone:
-			break outer
+	for r.State != requestStateDone {
+		n, err := r.parseSingle(data[totalBytesParsed:])
+		if err != nil {
+			return totalBytesParsed, err
 		}
+
+		if n == 0 {
+			break
+		}
+
+		totalBytesParsed += n
 	}
 
-	return read, nil
+	return totalBytesParsed, nil
 }
 
 func (r *Request) done() bool {
-	return r.State == StateDone
+	return r.State == requestStateDone
 }
 
 func RequestFromReader(reader io.Reader) (*Request, error) {
@@ -108,6 +138,9 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 		n, err := reader.Read(buf[bufLen:])
 		if err != nil {
 			if err == io.EOF {
+				if !request.done() {
+					return nil, io.ErrUnexpectedEOF
+				}
 				break
 			}
 			return nil, err
@@ -123,6 +156,6 @@ func RequestFromReader(reader io.Reader) (*Request, error) {
 		copy(buf, buf[readN:bufLen])
 		bufLen -= readN
 	}
-	
+
 	return request, nil
 }
