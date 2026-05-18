@@ -42,6 +42,10 @@ func isValidToken(s string) bool {
 	return true
 }
 
+func (h Headers) Get(key string) string {
+	return h[strings.ToLower(key)]
+}
+
 func (h Headers) Parse(data []byte) (n int, done bool, err error) {
 	crlfPos := bytes.Index(data, LINE_ENDING)
 

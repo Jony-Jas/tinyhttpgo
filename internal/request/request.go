@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"strconv"
 
 	"github.com/jony-jas/gohttp/internal/headers"
 )
@@ -13,12 +14,14 @@ type parserState string
 const (
 	requestStateInit           parserState = "init"
 	requestStateParsingHeaders parserState = "parsing_headers"
+	requestStateParsingBody    parserState = "parsing_body"
 	requestStateDone           parserState = "done"
 )
 
 type Request struct {
 	RequestLine RequestLine
 	Headers     headers.Headers
+	Body        []byte // NEW FIELD
 	State       parserState
 }
 
@@ -79,10 +82,10 @@ func (r *Request) parseSingle(data []byte) (int, error) {
 			return 0, err
 		}
 		if n == 0 {
-			return 0, nil // Not enough data yet
+			return 0, nil 
 		}
 		r.RequestLine = *rl
-		r.State = requestStateParsingHeaders // Transition to parsing headers
+		r.State = requestStateParsingHeaders 
 		return n, nil
 
 	case requestStateParsingHeaders:
@@ -91,13 +94,37 @@ func (r *Request) parseSingle(data []byte) (int, error) {
 			return 0, err
 		}
 		if n == 0 {
-			return 0, nil // Not enough data yet
+			return 0, nil 
 		}
 		if done {
-			r.State = requestStateDone // Hit the final CRLF, headers are done
+			r.State = requestStateParsingBody 
 		}
 		return n, nil
 
+	case requestStateParsingBody:
+		contentLengthStr := r.Headers.Get("Content-Length")
+		if contentLengthStr == "" {
+			r.State = requestStateDone
+			return 0, nil
+		}
+
+		contentLength, err := strconv.Atoi(contentLengthStr)
+		if err != nil {
+			return 0, fmt.Errorf("invalid Content-Length: %w", err)
+		}
+
+		r.Body = append(r.Body, data...)
+
+		if len(r.Body) > contentLength {
+			return 0, fmt.Errorf("body is longer than reported Content-Length")
+		}
+
+		if len(r.Body) == contentLength {
+			r.State = requestStateDone
+		}
+
+		return len(data), nil
+		
 	case requestStateDone:
 		return 0, nil
 	}
