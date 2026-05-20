@@ -1,15 +1,18 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/jony-jas/gohttp/internal/headers"
 	"github.com/jony-jas/gohttp/internal/request"
 	"github.com/jony-jas/gohttp/internal/response"
 	server "github.com/jony-jas/gohttp/internal/server"
@@ -19,6 +22,28 @@ const port = 42069
 
 func myHandler(w *response.Writer, req *request.Request) {
 	target := req.RequestLine.RequestTarget
+
+	if target == "/video" {
+		videoData, err := os.ReadFile("assets/video.mp4")
+		if err != nil {
+			log.Println("Error reading video file:", err)
+			
+			w.WriteStatusLine(response.StatusInternalServerError)
+			errorHeaders := response.GetDefaultHeaders(0)
+			w.WriteHeaders(errorHeaders)
+			return
+		}
+
+		w.WriteStatusLine(response.StatusOK)
+
+		headersMap := response.GetDefaultHeaders(len(videoData))
+		
+		headersMap.Set("Content-Type", "video/mp4")
+		w.WriteHeaders(headersMap)
+
+		w.WriteBody(videoData)
+		return
+	}
 
 	if strings.HasPrefix(target, "/httpbin/") {
 		path := strings.TrimPrefix(target, "/httpbin/")
@@ -33,25 +58,30 @@ func myHandler(w *response.Writer, req *request.Request) {
 		}
 		defer resp.Body.Close()
 
-		headers := response.GetDefaultHeaders(0)
-		headers.Del("Content-Length")
-		headers.Set("Transfer-Encoding", "chunked")
+		headersMap := response.GetDefaultHeaders(0)
+		headersMap.Del("Content-Length")
+		headersMap.Set("Transfer-Encoding", "chunked")
 
+		headersMap.Set("Trailer", "X-Content-SHA256, X-Content-Length")
+		
 		if ct := resp.Header.Get("Content-Type"); ct != "" {
-			headers.Set("Content-Type", ct)
+			headersMap.Set("Content-Type", ct)
 		}
-
-		// Write our Status and Headers
+		
+		// Write our Status and headersMap
 		w.WriteStatusLine(response.StatusOK)
-		w.WriteHeaders(headers)
-
+		w.WriteHeaders(headersMap)
+		
 		buf := make([]byte, 1024)
+		var fullBody []byte
 		for {
 			n, err := resp.Body.Read(buf)
 			if n > 0 {
+				chunk := buf[:n]
 				fmt.Printf("Read %d bytes from httpbin\n", n)
+				w.WriteChunkedBody(chunk)
 				
-				w.WriteChunkedBody(buf[:n])
+				fullBody = append(fullBody, chunk...)
 			}
 
 			if err != nil {
@@ -63,7 +93,15 @@ func myHandler(w *response.Writer, req *request.Request) {
 			}
 		}
 
-		w.WriteChunkedBodyDone()
+		hashBytes := sha256.Sum256(fullBody)
+		hashHex := fmt.Sprintf("%x", hashBytes)
+		lengthStr := strconv.Itoa(len(fullBody))
+
+		trailers := headers.NewHeaders()
+		trailers.Set("X-Content-SHA256", hashHex)
+		trailers.Set("X-Content-Length", lengthStr)
+
+		w.WriteTrailers(trailers)
 		return
 	}
 

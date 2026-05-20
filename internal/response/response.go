@@ -127,3 +127,23 @@ func (w *Writer) WriteChunkedBodyDone() (int, error) {
 	n, err := w.conn.Write([]byte("0\r\n\r\n"))
 	return n, err
 }
+
+func (w *Writer) WriteTrailers(h headers.Headers) error {
+	if w.state != stateHeadersWritten {
+		return fmt.Errorf("must write headers before body")
+	}
+
+	if _, err := w.conn.Write([]byte("0\r\n")); err != nil {
+		return err
+	}
+
+	for key, value := range h {
+		line := fmt.Sprintf("%s: %s\r\n", key, value)
+		if _, err := w.conn.Write([]byte(line)); err != nil {
+			return err
+		}
+	}
+
+	_, err := w.conn.Write([]byte("\r\n"))
+	return err
+}
