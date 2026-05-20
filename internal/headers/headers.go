@@ -51,6 +51,10 @@ func (h Headers) Set(key, value string) {
 	h[key] = value
 }
 
+func (h Headers) Del(key string) {
+	delete(h, strings.ToLower(key))
+}
+
 func (h Headers) Parse(data []byte) (n int, done bool, err error) {
 	crlfPos := bytes.Index(data, LINE_ENDING)
 

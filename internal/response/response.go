@@ -74,9 +74,9 @@ func (w *Writer) WriteBody(p []byte) (int, error) {
 
 func GetDefaultHeaders(contentLen int) headers.Headers {
 	h := headers.NewHeaders()
-	h["Content-Length"] = strconv.Itoa(contentLen)
-	h["Connection"] = "close"
-	h["Content-Type"] = "text/plain"
+	h.Set("Content-Length", strconv.Itoa(contentLen))
+	h.Set("Connection", "close")
+	h.Set("Content-Type", "text/plain")
 	return h
 }
 func (w *Writer) WriteHeaders(h headers.Headers) error {
@@ -96,4 +96,34 @@ func (w *Writer) WriteHeaders(h headers.Headers) error {
 		w.state = stateHeadersWritten
 	}
 	return err
+}
+
+func (w *Writer) WriteChunkedBody(p []byte) (int, error) {
+	if w.state != stateHeadersWritten {
+		return 0, fmt.Errorf("must write headers before body")
+	}
+
+	chunkSizeStr := fmt.Sprintf("%x\r\n", len(p))
+	if _, err := w.conn.Write([]byte(chunkSizeStr)); err != nil {
+		return 0, err
+	}
+
+	if _, err := w.conn.Write(p); err != nil {
+		return 0, err
+	}
+
+	if _, err := w.conn.Write([]byte("\r\n")); err != nil {
+		return 0, err
+	}
+
+	return len(p), nil
+}
+
+func (w *Writer) WriteChunkedBodyDone() (int, error) {
+	if w.state != stateHeadersWritten {
+		return 0, fmt.Errorf("must write headers before body")
+	}
+
+	n, err := w.conn.Write([]byte("0\r\n\r\n"))
+	return n, err
 }

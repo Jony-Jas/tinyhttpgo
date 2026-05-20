@@ -1,9 +1,13 @@
 package main
 
 import (
+	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/jony-jas/gohttp/internal/request"
@@ -15,6 +19,53 @@ const port = 42069
 
 func myHandler(w *response.Writer, req *request.Request) {
 	target := req.RequestLine.RequestTarget
+
+	if strings.HasPrefix(target, "/httpbin/") {
+		path := strings.TrimPrefix(target, "/httpbin/")
+		url := "https://httpbin.org/" + path
+
+		resp, err := http.Get(url)
+		if err != nil {
+			log.Println("Proxy error:", err)
+			w.WriteStatusLine(response.StatusInternalServerError)
+			w.WriteHeaders(response.GetDefaultHeaders(0))
+			return
+		}
+		defer resp.Body.Close()
+
+		headers := response.GetDefaultHeaders(0)
+		headers.Del("Content-Length")
+		headers.Set("Transfer-Encoding", "chunked")
+
+		if ct := resp.Header.Get("Content-Type"); ct != "" {
+			headers.Set("Content-Type", ct)
+		}
+
+		// Write our Status and Headers
+		w.WriteStatusLine(response.StatusOK)
+		w.WriteHeaders(headers)
+
+		buf := make([]byte, 1024)
+		for {
+			n, err := resp.Body.Read(buf)
+			if n > 0 {
+				fmt.Printf("Read %d bytes from httpbin\n", n)
+				
+				w.WriteChunkedBody(buf[:n])
+			}
+
+			if err != nil {
+				if err == io.EOF {
+					break // Successfully finished reading the external body
+				}
+				log.Println("Error reading proxy body:", err)
+				break
+			}
+		}
+
+		w.WriteChunkedBodyDone()
+		return
+	}
 
 	var status response.StatusCode
 	var body string
